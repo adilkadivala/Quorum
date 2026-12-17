@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-agent research assistant</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e4df;
+    --accent: #c2410c; --ok: #15803d; --err: #b91c1c;
+    --planner: #7c3aed; --researcher: #0369a1; --analyst: #b45309; --writer: #15803d; --supervisor: #44403c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161614; --panel: #1f1f1c; --ink: #ecece8; --muted: #9a9a93; --line: #33332f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 20px 24px 8px; max-width: 1280px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  form { display: flex; gap: 8px; padding: 12px 24px; max-width: 1280px; margin: 0 auto; }
+  input[type=text] { flex: 1; padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+  input#token { flex: 0 0 160px; }
+  button { padding: 0 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .examples { max-width: 1280px; margin: 0 auto; padding: 0 24px 8px; font-size: 13px; color: var(--muted); }
+  .examples a { color: inherit; margin-right: 12px; cursor: pointer; text-decoration: underline dotted; }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 16px; padding: 12px 24px 40px; max-width: 1280px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-height: 200px; }
+  section h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; justify-content: space-between; }
+  #trace { list-style: none; margin: 0; padding: 0; font-size: 13px; max-height: 70vh; overflow: auto; }
+  #trace li { padding: 6px 0 6px 10px; border-left: 3px solid var(--line); margin-bottom: 4px; }
+  #trace li .who { font-weight: 600; margin-right: 6px; }
+  #trace li .meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #trace li.err { border-color: var(--err); }
+  #trace li small { display: block; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+  .a-planner { border-color: var(--planner) !important; } .a-planner .who { color: var(--planner); }
+  .a-researcher { border-color: var(--researcher) !important; } .a-researcher .who { color: var(--researcher); }
+  .a-analyst { border-color: var(--analyst) !important; } .a-analyst .who { color: var(--analyst); }
+  .a-writer { border-color: var(--writer) !important; } .a-writer .who { color: var(--writer); }
+  .a-supervisor { border-color: var(--supervisor) !important; } .a-supervisor .who { color: var(--supervisor); }
+  #report { max-width: 72ch; }
+  #report h1 { font-size: 22px; margin-top: 0; } #report h2 { font-size: 17px; margin-top: 22px; }
+  #report a { color: var(--accent); }
+  #report sup { font-size: 11px; }
+  #status { font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .placeholder { color: var(--muted); }
+  code { font-family: ui-monospace, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Multi-agent research assistant</h1>
+  <p>A LangGraph supervisor routes your question to Claude agents (planner, researcher, analyst, writer) that use MCP tools. Watch the trace live; the report cites real sources.</p>
+</header>
+<form id="f">
+  <input id="q" type="text" maxlength="500" placeholder="Ask a research question…" required>
+  <input id="token" type="text" placeholder="access token" hidden>
+  <button id="go" type="submit">Research</button>
+</form>
+<div class="examples">Try:
+  <a data-q="How has global solar PV capacity grown since 2015, and what is the compound annual growth rate?">solar growth</a>
+  <a data-q="What are the main differences between the MCP stdio and streamable HTTP transports?">MCP transports</a>
+  <a data-q="Compare the populations of Tokyo, Delhi and Shanghai and how fast each is growing.">megacities</a>
+</div>
+<main>
+  <section><h2>Agent trace <span id="status"></span></h2><ul id="trace"><li class="placeholder">No run yet.</li></ul></section>
+  <section><h2>Report <span id="runid"></span></h2><div id="report" class="placeholder">The final report will stream here.</div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const trace = $("trace"), report = $("report"), statusEl = $("status");
+let tokens = "";
+
+fetch("/health").then(r => r.json()).then(h => {
+  if (h.access_token_required) $("token").hidden = false;
+  if (!h.llm_configured) statusEl.textContent = "server has no API key";
+}).catch(() => {});
+
+document.querySelectorAll(".examples a").forEach(a => a.onclick = () => { $("q").value = a.dataset.q; });
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+// Minimal, safe Markdown -> HTML (escapes first; supports headings, lists, bold, italics, links, citations).
+function md(src) {
+  const lines = esc(src).split("\n"); let html = "", list = null;
+  const inline = (t) => t
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|\W)\*([^*]+)\*/g, "$1<em>$2</em>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[(\d{1,3})\]/g, '<sup><a href="#ref-$1">[$1]</a></sup>');
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const line of lines) {
+    let m;
+    if ((m = line.match(/^(#{1,4})\s+(.*)/))) { close(); html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; }
+    else if ((m = line.match(/^\s*[-*]\s+(.*)/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${inline(m[1])}</li>`; }
+    else if ((m = line.match(/^\s*(\d+)\.\s+(.*)/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li id="ref-${m[1]}">${inline(m[2])}</li>`; }
+    else if (line.trim() === "") { close(); }
+    else { close(); html += `<p>${inline(line)}</p>`; }
+  }
+  close(); return html;
+}
+
+function agentOf(e) {
+  const a = e.agent || e.node || (e.type === "route" ? "supervisor" : "");
+  return String(a).split("#")[0];
+}
+
+function add(who, text, detail, cls) {
+  if (trace.querySelector(".placeholder")) trace.innerHTML = "";
+  const li = document.createElement("li");
+  li.className = `a-${who} ${cls || ""}`;
+  li.innerHTML = `<span class="who">${esc(who)}</span>${text}${detail ? `<small>${esc(detail)}</small>` : ""}`;
+  trace.appendChild(li); trace.scrollTop = trace.scrollHeight;
+}
+
+function onEvent(type, e) {
+  const who = agentOf(e);
+  switch (type) {
+    case "run_started": $("runid").innerHTML = `<code>${esc(e.run_id.slice(0, 8))}</code>`; statusEl.textContent = "running…"; break;
+    case "route": add("supervisor", `→ <b>${esc(e.next)}</b> <span class="meta">(${esc(e.decided_by)}, step ${e.step})</span>`, e.reason); break;
+    case "plan": add("planner", "plan", e.sub_questions.map(s => `Q${s.id}. ${s.question}${s.needs_analysis ? "  [analysis]" : ""}`).join("\n")); break;
+    case "agent_start": add(who, `started${e.sub_question_id ? ` Q${e.sub_question_id}` : ""}`, e.question); break;
+    case "tool_start": add(who, `🔧 <code>${esc(e.tool)}</code>${e.server ? ' <span class="meta">(server tool)</span>' : ""}`, e.args); break;
+    case "tool_end": add(who, `${e.ok ? "✓" : "✗"} <code>${esc(e.tool)}</code> <span class="meta">${e.duration_ms} ms</span>`, e.preview, e.ok ? "" : "err"); break;
+    case "loop_detected": add(who, "loop detected — repeated call refused", "", "err"); break;
+    case "budget_exhausted": add(who, `tool budget exhausted after ${e.iterations} iterations`, "", "err"); break;
+    case "finding": add("researcher", `finding Q${e.sub_question_id} <span class="meta">${e.sources} sources</span>`, e.error || e.preview, e.error ? "err" : ""); break;
+    case "citations": add("writer", `citations checked <span class="meta">${e.cited.length}/${e.total_sources} sources cited, ${e.invalid_removed.length} invalid removed</span>`); break;
+    case "token": tokens += e.text; report.classList.remove("placeholder"); report.innerHTML = md(tokens); break;
+    case "report": if (e.report) report.innerHTML = md(e.report); break;
+    case "error": add("supervisor", "error", e.message, "err"); break;
+    case "done": statusEl.textContent = e.status; $("go").disabled = false; break;
+  }
+}
+
+async function run(question) {
+  trace.innerHTML = ""; report.innerHTML = ""; tokens = ""; $("go").disabled = true; statusEl.textContent = "starting…";
+  const headers = { "Content-Type": "application/json" };
+  if ($("token").value) headers["X-Access-Token"] = $("token").value;
+  let res;
+  try { res = await fetch("/research", { method: "POST", headers, body: JSON.stringify({ question }) }); }
+  catch (err) { statusEl.textContent = "network error"; $("go").disabled = false; return; }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    add("supervisor", `request failed (${res.status})`, typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail), "err");
+    statusEl.textContent = "failed"; $("go").disabled = false; return;
+  }
+  // POST + SSE: EventSource only does GET, so parse the stream by hand.
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value.replace(/\r\n/g, "\n");
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      let type = "message", data = "";
+      for (const line of chunk.split("\n")) {
+        if (line.startsWith("event:")) type = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (data) { try { onEvent(type, JSON.parse(data)); } catch (err) { console.error(err); } }
+    }
+  }
+  $("go").disabled = false;
+}
+
+$("f").onsubmit = (ev) => { ev.preventDefault(); const q = $("q").value.trim(); if (q) run(q); };
+</script>
+</body>
+</html>
