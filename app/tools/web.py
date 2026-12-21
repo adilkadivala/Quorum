@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from app.tools.resilience import CircuitBreaker, ToolError, call_with_resilience
 
-USER_AGENT = "research-assistant-demo/0.1 (+https://github.com/)"
+USER_AGENT = "quorum-demo/0.1 (+https://github.com/)"
 MAX_BYTES = 2_000_000
 MAX_REDIRECTS = 3
 DEFAULT_MAX_CHARS = 6000

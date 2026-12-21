@@ -1,5 +1,5 @@
 [project]
-name = "research-assistant"
+name = "quorum"
 version = "0.1.0"
 description = "Multi-agent research assistant: LangGraph supervisor + Claude workers + MCP tools, served by FastAPI over SSE"
 requires-python = ">=3.12"

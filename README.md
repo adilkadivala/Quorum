@@ -1,4 +1,4 @@
-# Multi-agent research assistant
+# Quorum: multi-agent research assistant
 
 Ask a research question. A LangGraph **supervisor** sends it to Claude worker agents: a **planner**, parallel **web researchers**, a quantitative **analyst** and a **writer**. You watch the agent trace live, and you get a Markdown report whose citations point only at sources the tools actually returned.
 
@@ -75,8 +75,8 @@ uv run python -m app.mcp_server
 Docker:
 
 ```bash
-docker build -t research-assistant .
-docker run -p 8080:8080 -e ANTHROPIC_API_KEY=... -v ra-data:/data research-assistant
+docker build -t quorum .
+docker run -p 8080:8080 -e ANTHROPIC_API_KEY=... -v ra-data:/data quorum
 ```
 
 ## Tests

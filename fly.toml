@@ -1,5 +1,5 @@
 # Fly.io config. Deploy: fly launch --no-deploy --copy-config (once), then fly deploy.
-app = "multi-agent-research"
+app = "quorum-research"
 primary_region = "iad"
 
 [build]

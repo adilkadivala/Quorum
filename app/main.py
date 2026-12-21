@@ -78,7 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.info("ready: mcp tools=%s, checkpointer=%s", sorted(by_name), type(checkpointer).__name__)
             yield
 
-    app = FastAPI(title="Multi-agent research assistant", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Quorum - multi-agent research assistant", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
 
     if mcp_server is not None:
